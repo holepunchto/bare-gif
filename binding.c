@@ -40,6 +40,41 @@ typedef struct {
   bool done;
 } bare_gif_decoder_t;
 
+static inline size_t
+bare_gif__typedarray_element_size(js_typedarray_type_t type) {
+  switch (type) {
+  case js_int8array:
+  case js_uint8array:
+  case js_uint8clampedarray:
+    return 1;
+  case js_int16array:
+  case js_uint16array:
+  case js_float16array:
+    return 2;
+  case js_int32array:
+  case js_uint32array:
+  case js_float32array:
+    return 4;
+  case js_float64array:
+  case js_bigint64array:
+  case js_biguint64array:
+    return 8;
+  }
+
+  return 0;
+}
+
+static inline void
+bare_gif__get_bytes(js_env_t *env, js_value_t *value, uint8_t **data, size_t *len) {
+  int err;
+
+  js_typedarray_type_t type;
+  err = js_get_typedarray_info(env, value, &type, (void **) data, len, NULL, NULL);
+  assert(err == 0);
+
+  *len *= bare_gif__typedarray_element_size(type);
+}
+
 static void
 bare_gif__on_finalize(js_env_t *env, void *data, void *finalize_hint) {
   free(data);
@@ -286,8 +321,7 @@ bare_gif_decode(js_env_t *env, js_callback_info_t *info) {
 
   uint8_t *gif;
   size_t len;
-  err = js_get_typedarray_info(env, argv[0], NULL, (void **) &gif, &len, NULL, NULL);
-  assert(err == 0);
+  bare_gif__get_bytes(env, argv[0], &gif, &len);
 
   bare_gif_decoder_t decoder;
   err = bare_gif__decoder_init(env, &decoder, gif, len, 0);
@@ -363,8 +397,7 @@ bare_gif_animated_decoder_init(js_env_t *env, js_callback_info_t *info) {
 
   uint8_t *gif;
   size_t len;
-  err = js_get_typedarray_info(env, argv[0], NULL, (void **) &gif, &len, NULL, NULL);
-  assert(err == 0);
+  bare_gif__get_bytes(env, argv[0], &gif, &len);
 
   int64_t max_pixels = 0;
   err = js_get_value_int64(env, argv[1], &max_pixels);
@@ -458,9 +491,19 @@ bare_gif_animated_decoder_get_next_frame(js_env_t *env, js_callback_info_t *info
   assert(err == 0);
 
   // The data of a typed array is only guaranteed to stay at the same address
-  // for the duration of a call, so the reader is pointed at it again.
-  err = js_get_typedarray_info(env, argv[1], NULL, (void **) &decoder->reader.data, NULL, NULL, NULL);
-  assert(err == 0);
+  // and length for the duration of a call, as the buffer may be resized or
+  // detached in between, so the reader is pointed at it again.
+  uint8_t *data;
+  bare_gif__get_bytes(env, argv[1], &data, &decoder->reader.len);
+
+  decoder->reader.data = data;
+
+  if (decoder->reader.offset > decoder->reader.len) {
+    err = js_throw_error(env, NULL, "GIF data shrank during decoding");
+    assert(err == 0);
+
+    return NULL;
+  }
 
   GIFPicture picture;
   int timestamp;
@@ -534,40 +577,14 @@ bare_gif__is_valid_color_count(int64_t colors) {
   return colors >= GIF_MIN_COLORS && colors <= GIF_MAX_COLORS;
 }
 
-static inline size_t
-bare_gif__typedarray_element_size(js_typedarray_type_t type) {
-  switch (type) {
-  case js_int8array:
-  case js_uint8array:
-  case js_uint8clampedarray:
-    return 1;
-  case js_int16array:
-  case js_uint16array:
-  case js_float16array:
-    return 2;
-  case js_int32array:
-  case js_uint32array:
-  case js_float32array:
-    return 4;
-  case js_float64array:
-  case js_bigint64array:
-  case js_biguint64array:
-    return 8;
-  }
-
-  return 0;
-}
-
 static inline int
 bare_gif__get_pixels(js_env_t *env, js_value_t *value, int width, int height, uint8_t **data) {
   int err;
 
-  js_typedarray_type_t type;
   size_t len;
-  err = js_get_typedarray_info(env, value, &type, (void **) data, &len, NULL, NULL);
-  assert(err == 0);
+  bare_gif__get_bytes(env, value, data, &len);
 
-  if (len * bare_gif__typedarray_element_size(type) < (size_t) width * height * 4) {
+  if (len < (size_t) width * height * 4) {
     err = js_throw_error(env, NULL, "Image data is shorter than its dimensions");
     assert(err == 0);
 
