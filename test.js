@@ -105,6 +105,36 @@ test('decodeAnimated() is exhausted after the last frame', (t) => {
   t.is(decoded.frames.next().done, true)
 })
 
+test('decode() accepts a GIF in a wider typed array', (t) => {
+  const padded = new Uint8Array(Math.ceil(bufferfly.byteLength / 4) * 4)
+  padded.set(bufferfly)
+
+  t.alike(gif.decode(new Uint32Array(padded.buffer)), gif.decode(padded))
+})
+
+test('decodeAnimated() rejects a GIF detached between frames', (t) => {
+  const image = new Uint8Array(bufferfly)
+  const { frames } = gif.decodeAnimated(image)
+
+  frames.next()
+  image.buffer.transfer()
+
+  t.exception(() => frames.next(), /shrank during decoding/)
+})
+
+test('decodeAnimated() rejects a GIF shrunk between frames', (t) => {
+  const buffer = new ArrayBuffer(bufferfly.byteLength, { maxByteLength: bufferfly.byteLength })
+  const image = new Uint8Array(buffer)
+  image.set(bufferfly)
+
+  const { frames } = gif.decodeAnimated(image)
+
+  frames.next()
+  buffer.resize(16)
+
+  t.exception(() => frames.next(), /shrank during decoding/)
+})
+
 test('rejects frame rect that exceeds the canvas', (t) => {
   t.exception(() => gif.decode(oversizedFrame), /defective/i)
 })
