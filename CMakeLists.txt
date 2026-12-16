@@ -6,7 +6,7 @@ find_package(cmake-fetch REQUIRED PATHS node_modules/cmake-fetch)
 project(bare_gif C)
 
 fetch_package(
-  "git:git.code.sf.net/p/giflib/code#5.2.2"
+  "git:git.code.sf.net/p/giflib/code#6.1.3"
   SOURCE_DIR giflib
   PATCHES
     patches/01-quantize-thread-local.patch
